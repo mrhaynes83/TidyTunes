@@ -570,7 +570,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 roadBlocked = true
                 toast(getString(R.string.road_limit_reached))
             }
-            // Offline or a passing error: keep straight-line miles and try again on the next change.
+            // Offline or a passing error: try again on the next change.
             RoadRouting.Problem.NETWORK, RoadRouting.Problem.OTHER -> Unit
         }
     }
@@ -1026,10 +1026,11 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             )
             route.size > 1 && key == roadPendingKey ->
                 getString(R.string.summary_road_loading, stops.size, pending.size)
-            else -> {
-                val length = if (route.size < 2) 0.0 else RouteOptimizer.routeLength(route.first(), route.drop(1), null)
-                getString(R.string.summary, stops.size, pending.size, formatDistance(length))
-            }
+            // Never show as-the-crow-flies miles; say why road miles are missing instead.
+            route.size < 2 -> getString(R.string.summary_counts, stops.size, pending.size)
+            !roadRouting.isAvailable || roadBlocked ->
+                getString(R.string.summary_road_off, stops.size, pending.size)
+            else -> getString(R.string.summary_road_unavailable, stops.size, pending.size)
         }
     }
 

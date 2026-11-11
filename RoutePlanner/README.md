@@ -45,8 +45,9 @@ it then asks the Google Routes API to re-order the stops by real driving
 ## Road miles
 
 With road routing on, the summary shows road miles and drive time for the
-stops still to do, and the map line follows the roads. Without it, miles are
-straight-line and the map line is dashed.
+stops still to do, and the map line follows the roads. The app never shows
+as-the-crow-flies miles: without road routing (or offline) it says road miles
+are unavailable, and the map line is dashed.
 
 To turn it on (uses the same API key as the map):
 
@@ -57,7 +58,7 @@ To turn it on (uses the same API key as the map):
 
 Cost: the app asks only when the route changes, reuses answers, skips live
 traffic, and stops at 2,000 calls a month, well under Google's free monthly
-allowance for the Routes API.
+allowance for the Routes API. At the cap, road miles pause until next month.
 
 ## Getting the APK
 

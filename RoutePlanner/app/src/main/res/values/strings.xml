@@ -27,7 +27,7 @@
     <string name="start_label">start</string>
 
     <string name="empty_hint">Add stops by typing an address, tapping Paste to pull addresses out of any text, or long-pressing the map.</string>
-    <string name="summary">%1$d stops · %2$d left · about %3$s (straight-line)</string>
+    <string name="summary_counts">%1$d stops · %2$d left</string>
     <string name="map_disabled">Map preview is off because this build has no Google Maps API key.\n\nAdding stops, optimizing, and navigating in the Google Maps app all still work.</string>
     <string name="geocoder_missing">Address search isn\'t available on this phone. Enter coordinates like 40.71, -74.00 instead.</string>
     <string name="address_not_found">Couldn\'t find \"%1$s\"</string>
@@ -35,12 +35,14 @@
     <string name="need_two_stops">Add at least 2 stops that aren\'t done.</string>
     <string name="no_location_fallback">Couldn\'t get your location, so the first stop is used as the start.</string>
     <string name="optimized_by_road">Route optimized for driving</string>
-    <string name="optimized_straight">Route optimized (straight-line, road routing unavailable)</string>
+    <string name="optimized_straight">Route optimized. Turn on road miles for driving-based order.</string>
     <string name="summary_road">%1$d stops · %2$d left · %3$s by road · about %4$s driving</string>
+    <string name="summary_road_off">%1$d stops · %2$d left · road miles off (turn on Routes API)</string>
+    <string name="summary_road_unavailable">%1$d stops · %2$d left · road miles unavailable (offline?)</string>
     <string name="summary_road_loading">%1$d stops · %2$d left · getting road miles…</string>
     <string name="road_setup_title">Turn on road miles</string>
-    <string name="road_setup_message">Road miles, drive times and road-based routes use Google\'s Routes API with your Maps key. To turn it on:\n\n1. In Google Cloud Console, open APIs &amp; Services → Library, search for \"Routes API\" and tap Enable.\n2. Open APIs &amp; Services → Credentials, edit your key, and add \"Routes API\" to its allowed APIs.\n3. Reopen TidyRoutes.\n\nUntil then, miles are straight-line.</string>
-    <string name="road_limit_reached">Road miles paused until next month to stay within Google\'s free allowance. Showing straight-line miles.</string>
+    <string name="road_setup_message">Road miles, drive times and road-based routes use Google\'s Routes API with your Maps key. To turn it on:\n\n1. In Google Cloud Console, open APIs &amp; Services → Library, search for \"Routes API\" and tap Enable.\n2. Open APIs &amp; Services → Credentials, edit your key, and add \"Routes API\" to its allowed APIs.\n3. Reopen TidyRoutes.</string>
+    <string name="road_limit_reached">Road miles paused until next month to stay within Google\'s free allowance.</string>
     <string name="nothing_to_navigate">No stops left to navigate to.</string>
     <string name="nav_parts_title">Google Maps allows 10 stops per trip. Open a part:</string>
     <string name="nav_part">Part %1$d: stops %2$s to %3$s</string>
