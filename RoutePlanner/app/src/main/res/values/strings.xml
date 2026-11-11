@@ -52,6 +52,23 @@
     <string name="finding_progress">Finding address %1$d of %2$d…</string>
     <string name="bulk_failed_title">Couldn\'t find these (%1$d)</string>
 
+    <string name="view_map">Full-screen map</string>
+    <string name="view_list">Full-screen list</string>
+    <string name="view_split">Map and list</string>
+
+    <string name="export_title">Export route</string>
+    <string name="export_text">Share as text (message, email…)</string>
+    <string name="export_csv_share">Share as spreadsheet (CSV)</string>
+    <string name="export_csv_save">Save spreadsheet to phone</string>
+    <string name="export_copy">Copy to clipboard</string>
+    <string name="export_heading">TidyRoutes route · %1$s</string>
+    <string name="export_maps_link">Open in Google Maps:</string>
+    <string name="export_maps_part">Google Maps part %1$d (stops %2$s to %3$s):</string>
+    <string name="export_copied">Route copied</string>
+    <string name="export_saved">Spreadsheet saved</string>
+    <string name="export_failed">Couldn\'t export the route.</string>
+    <string name="nothing_to_export">Add some stops first.</string>
+
     <string name="reverse_order">Reverse order</string>
     <string name="reset_done">Mark all not done</string>
     <string name="clear_done">Remove completed stops</string>

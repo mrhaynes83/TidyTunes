@@ -2,6 +2,21 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/action_map_view"
+        android:icon="@drawable/ic_map"
+        android:title="@string/view_map"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_list_view"
+        android:icon="@drawable/ic_list"
+        android:title="@string/view_list"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_export"
+        android:icon="@drawable/ic_share"
+        android:title="@string/export_title"
+        app:showAsAction="always" />
+    <item
         android:id="@+id/action_bulk_add"
         android:title="@string/paste_title"
         app:showAsAction="never" />

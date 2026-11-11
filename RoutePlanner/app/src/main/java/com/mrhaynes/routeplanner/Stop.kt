@@ -73,6 +73,11 @@ class StopStore(context: Context) {
         get() = prefs.getBoolean(KEY_FARTHEST_FIRST, false)
         set(value) = prefs.edit().putBoolean(KEY_FARTHEST_FIRST, value).apply()
 
+    /** Which view the screen was left in: split, full-screen map, or full-screen list. */
+    var viewMode: String?
+        get() = prefs.getString(KEY_VIEW_MODE, null)
+        set(value) = prefs.edit().putString(KEY_VIEW_MODE, value).apply()
+
     var home: Home?
         get() {
             val label = prefs.getString(KEY_HOME_LABEL, null) ?: return null
@@ -101,5 +106,6 @@ class StopStore(context: Context) {
         const val KEY_HOME_LABEL = "home_label"
         const val KEY_HOME_LAT = "home_lat"
         const val KEY_HOME_LNG = "home_lng"
+        const val KEY_VIEW_MODE = "view_mode"
     }
 }

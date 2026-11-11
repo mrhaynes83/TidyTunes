@@ -3,6 +3,7 @@ package com.mrhaynes.routeplanner
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,13 +24,17 @@ import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -51,7 +56,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Collections
+import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -69,6 +78,22 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     private lateinit var startFromLocation: CompoundButton
     private lateinit var roundTrip: CompoundButton
     private lateinit var farthestFirst: CompoundButton
+
+    private lateinit var mapContainer: FrameLayout
+    private lateinit var bottomPanel: LinearLayout
+
+    /** Split screen, or the map or the list on its own. */
+    private enum class ViewMode { SPLIT, MAP, LIST }
+    private var viewMode = ViewMode.SPLIT
+
+    // Back leaves a full-screen view before it leaves the app.
+    private val backToSplit = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = applyViewMode(ViewMode.SPLIT)
+    }
+
+    private val saveCsv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) writeCsvTo(uri)
+    }
 
     private val stops = mutableListOf<Stop>()
     private var googleMap: GoogleMap? = null
@@ -149,9 +174,45 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         findViewById<Button>(R.id.btn_optimize).setOnClickListener { optimizeRoute() }
         findViewById<Button>(R.id.btn_navigate).setOnClickListener { navigate() }
 
+        mapContainer = findViewById(R.id.map_container)
+        bottomPanel = findViewById(R.id.bottom_panel)
+        onBackPressedDispatcher.addCallback(this, backToSplit)
+        applyViewMode(ViewMode.entries.firstOrNull { it.name == store.viewMode } ?: ViewMode.SPLIT)
+
         ensureLocationPermission()
         refresh(fitMap = true)
     }
+
+    // ---------- Full-screen views ----------
+
+    private fun applyViewMode(mode: ViewMode) {
+        viewMode = mode
+        store.viewMode = mode.name
+        mapContainer.isVisible = mode != ViewMode.LIST
+
+        // Full-screen map keeps only the summary and the Optimize/Navigate buttons below it.
+        val panel = bottomPanel.layoutParams as LinearLayout.LayoutParams
+        if (mode == ViewMode.MAP) {
+            panel.height = LinearLayout.LayoutParams.WRAP_CONTENT
+            panel.weight = 0f
+        } else {
+            panel.height = 0
+            panel.weight = if (mode == ViewMode.LIST) 1f else 1.3f
+        }
+        bottomPanel.layoutParams = panel
+        val showList = mode != ViewMode.MAP
+        findViewById<View>(R.id.add_row).isVisible = showList
+        findViewById<View>(R.id.chip_scroll).isVisible = showList
+        findViewById<View>(R.id.stop_list).isVisible = showList
+
+        backToSplit.isEnabled = mode != ViewMode.SPLIT
+        invalidateOptionsMenu()
+        if (mode != ViewMode.LIST) mapContainer.post { renderMap(fit = true) }
+    }
+
+    /** Tapping the active view's button goes back to the split screen. */
+    private fun toggleViewMode(mode: ViewMode) =
+        applyViewMode(if (viewMode == mode) ViewMode.SPLIT else mode)
 
     // ---------- Setup ----------
 
@@ -556,12 +617,19 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> navigateTo(stop)
-                    1 -> googleMap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(stop.lat, stop.lng), 16f))
+                    1 -> showOnMap(stop)
                     2 -> onDoneChanged(position, !stop.done)
                     3 -> onDeleteClicked(position)
                 }
             }
             .show()
+    }
+
+    private fun showOnMap(stop: Stop) {
+        if (viewMode == ViewMode.LIST) applyViewMode(ViewMode.SPLIT)
+        mapContainer.post {
+            googleMap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(stop.lat, stop.lng), 16f))
+        }
     }
 
     private fun navigateTo(stop: Stop) {
@@ -598,9 +666,27 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         return true
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        // The active full-screen button turns into "back to map and list".
+        menu.findItem(R.id.action_map_view)?.apply {
+            val active = viewMode == ViewMode.MAP
+            setIcon(if (active) R.drawable.ic_split else R.drawable.ic_map)
+            setTitle(if (active) R.string.view_split else R.string.view_map)
+        }
+        menu.findItem(R.id.action_list_view)?.apply {
+            val active = viewMode == ViewMode.LIST
+            setIcon(if (active) R.drawable.ic_split else R.drawable.ic_list)
+            setTitle(if (active) R.string.view_split else R.string.view_list)
+        }
+        return super.onPrepareOptionsMenu(menu)
+    }
+
     @SuppressLint("NotifyDataSetChanged")
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.action_map_view -> toggleViewMode(ViewMode.MAP)
+            R.id.action_list_view -> toggleViewMode(ViewMode.LIST)
+            R.id.action_export -> showExportDialog()
             R.id.action_bulk_add -> showPasteDialog()
             R.id.action_set_home -> showHomeDialog()
             R.id.action_reverse -> {
@@ -630,6 +716,118 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    // ---------- Export ----------
+
+    private fun showExportDialog() {
+        if (stops.isEmpty()) {
+            toast(getString(R.string.nothing_to_export))
+            return
+        }
+        val options = arrayOf(
+            getString(R.string.export_text),
+            getString(R.string.export_csv_share),
+            getString(R.string.export_csv_save),
+            getString(R.string.export_copy),
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.export_title)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> shareText()
+                    1 -> shareCsv()
+                    2 -> saveCsv.launch(exportFileName())
+                    3 -> copyText()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun exportSubject(): String =
+        getString(R.string.export_heading, DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date()))
+
+    private fun exportFileName(): String =
+        "TidyRoutes-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".csv"
+
+    private fun exportRows() = stops.mapIndexed { i, stop -> RouteExport.Row(i + 1, stop.label, stop.point, stop.done) }
+
+    /** Home is listed as the start and end when the route uses it. */
+    private fun exportHome(): RouteExport.Place? =
+        home?.takeIf { usingHome }?.let { RouteExport.Place(getString(R.string.home_label), it.label, it.point) }
+
+    private fun exportText(): String {
+        // Links start at home when the route does; otherwise wherever the reader is.
+        val pendingIndexes = stops.indices.filter { !stops[it].done }
+        val destinations = pendingIndexes.map { stops[it].point }.toMutableList()
+        routeStart()?.takeIf { returnsToStart && pendingIndexes.isNotEmpty() }?.let { destinations.add(it) }
+        val parts = MapsLinks.parts(home?.point?.takeIf { usingHome }, destinations)
+        val links = parts.mapIndexed { i, part ->
+            val title = if (parts.size == 1) {
+                getString(R.string.export_maps_link)
+            } else {
+                getString(
+                    R.string.export_maps_part,
+                    i + 1,
+                    stopNumberLabel(pendingIndexes, part.fromIndex),
+                    stopNumberLabel(pendingIndexes, part.toIndex),
+                )
+            }
+            RouteExport.Link(title, part.url)
+        }
+        return RouteExport.text(
+            heading = listOf(exportSubject(), summary.text.toString()),
+            rows = exportRows(),
+            start = exportHome(),
+            end = exportHome(),
+            links = links,
+        )
+    }
+
+    private fun exportCsv(): String = RouteExport.csv(exportRows(), exportHome(), exportHome())
+
+    private fun shareText() {
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, exportSubject())
+            .putExtra(Intent.EXTRA_TEXT, exportText())
+        startActivity(Intent.createChooser(intent, getString(R.string.export_title)))
+    }
+
+    private fun shareCsv() {
+        try {
+            val dir = File(cacheDir, "exports").apply { mkdirs() }
+            val file = File(dir, exportFileName())
+            // The byte-order mark helps Excel read accented letters correctly.
+            file.writeText("\uFEFF" + exportCsv())
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND)
+                .setType("text/csv")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .putExtra(Intent.EXTRA_SUBJECT, exportSubject())
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.clipData = ClipData.newRawUri(file.name, uri)
+            startActivity(Intent.createChooser(intent, getString(R.string.export_title)))
+        } catch (e: Exception) {
+            toast(getString(R.string.export_failed))
+        }
+    }
+
+    private fun writeCsvTo(uri: Uri) {
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(("\uFEFF" + exportCsv()).toByteArray()) }
+                ?: throw IllegalStateException("No output stream")
+            toast(getString(R.string.export_saved))
+        } catch (e: Exception) {
+            toast(getString(R.string.export_failed))
+        }
+    }
+
+    private fun copyText() {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(exportSubject(), exportText()))
+        toast(getString(R.string.export_copied))
     }
 
     // ---------- Location ----------

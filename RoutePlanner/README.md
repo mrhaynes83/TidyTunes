@@ -25,6 +25,12 @@ efficient order, then drive it with Google Maps.
 - Numbered markers and the route line on a Google Map.
 - **Navigate** opens Google Maps turn-by-turn. Google Maps allows 10 stops per
   trip, so longer routes are split into parts (stops 1–10, 11–20, …).
+- **Full-screen views**: the map and list buttons at the top show the map or
+  the stop list on its own. Tap the same button again, or press Back, to
+  return to the split screen.
+- **Export** (share button at the top): send the route as text (numbered
+  stops plus Google Maps links), share or save it as a CSV spreadsheet, or
+  copy it to the clipboard.
 - Check off stops as you finish them; re-optimize the rest any time.
 - Drag stops to reorder by hand, swipe or tap the bin to delete.
 - Your stops are saved between sessions.
