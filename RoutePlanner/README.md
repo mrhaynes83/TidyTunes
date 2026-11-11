@@ -37,11 +37,27 @@ efficient order, then drive it with Google Maps.
 
 ## How optimization works
 
-The app solves the route on the phone (nearest-neighbour, then 2-opt and Or-opt
-improvements with random restarts) using straight-line distances. It needs no
-paid API and matches the exact best order on small routes in tests. Road
-layout (rivers, one-way streets) is not considered, so the order is very good
-but not always perfect for driving time.
+The app first plans the order on the phone (nearest-neighbour, then 2-opt and
+Or-opt improvements) using straight-line distances. When road routing is on,
+it then asks the Google Routes API to re-order the stops by real driving
+(up to 25 stops at a time), keeping your start, end and farthest-first rules.
+
+## Road miles
+
+With road routing on, the summary shows road miles and drive time for the
+stops still to do, and the map line follows the roads. Without it, miles are
+straight-line and the map line is dashed.
+
+To turn it on (uses the same API key as the map):
+
+1. Google Cloud Console → APIs & Services → Library → **Routes API** → Enable.
+2. APIs & Services → Credentials → edit your key → add **Routes API** to its
+   allowed APIs.
+3. Reopen TidyRoutes.
+
+Cost: the app asks only when the route changes, reuses answers, skips live
+traffic, and stops at 2,000 calls a month, well under Google's free monthly
+allowance for the Routes API.
 
 ## Getting the APK
 

@@ -46,12 +46,16 @@ import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.SupportMapFragment
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import com.google.android.gms.maps.model.Dash
+import com.google.android.gms.maps.model.Gap
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.gms.maps.model.PolylineOptions
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -68,6 +72,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
     private lateinit var store: StopStore
     private lateinit var geocoding: Geocoding
+    private lateinit var roadRouting: RoadRouting
     private lateinit var adapter: StopAdapter
     private lateinit var touchHelper: ItemTouchHelper
 
@@ -95,6 +100,16 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         if (uri != null) writeCsvTo(uri)
     }
 
+    // Road results for recent routes, so unchanged routes aren't looked up again.
+    private val roadCache = object : LinkedHashMap<String, RoadRouting.Result>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RoadRouting.Result>?) = size > 30
+    }
+    private var roadJob: Job? = null
+    private var roadPendingKey: String? = null
+    private var roadFailedKey: String? = null
+    private var roadBlocked = false
+    private var roadHelpShown = false
+
     private val stops = mutableListOf<Stop>()
     private var googleMap: GoogleMap? = null
     private var lastLocation: GeoPoint? = null
@@ -113,6 +128,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
         store = StopStore(this)
         geocoding = Geocoding(this)
+        roadRouting = RoadRouting(this)
         stops.addAll(store.load())
 
         input = findViewById(R.id.input_address)
@@ -452,18 +468,110 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             val end = if (returnsToStart) origin else null
 
             val points = toOrder.map { it.point }
-            val before = RouteOptimizer.routeLength(origin, points, end)
             val order = withContext(Dispatchers.Default) {
                 RouteOptimizer.plan(origin, points, returnsToStart, farthestFirst.isChecked)
             }
-            val ordered = order.map { toOrder[it] }
-            val after = RouteOptimizer.routeLength(origin, ordered.map { it.point }, end)
+            var ordered = order.map { toOrder[it] }
+
+            // Then let Google re-order by real driving, when it can.
+            val byRoad = roadOptimize(origin, ordered, end)
+            if (byRoad != null) ordered = byRoad
 
             stops.clear()
             stops.addAll(completed + listOfNotNull(fixedFirst) + ordered)
             adapter.notifyDataSetChanged()
             refresh(fitMap = true)
-            toast(getString(R.string.optimized_result, formatDistance(after), formatDistance(before)))
+            toast(getString(if (byRoad != null) R.string.optimized_by_road else R.string.optimized_straight))
+        }
+    }
+
+    /**
+     * Asks Google for the best driving order of [ordered], keeping the same
+     * rules (fixed start, end, and farthest stop first). Null if road
+     * routing isn't available, so the straight-line order is kept.
+     */
+    private suspend fun roadOptimize(origin: GeoPoint, ordered: List<Stop>, end: GeoPoint?): List<Stop>? {
+        if (!roadRouting.isAvailable || roadBlocked) return null
+        if (ordered.size > RoadRouting.MAX_INTERMEDIATES) return null
+        val farthest = farthestFirst.isChecked
+        // Stops pinned in place; Google orders the ones in between.
+        val first = if (farthest) ordered.first() else null
+        val last = if (!farthest && end == null) ordered.last() else null
+        val middle = ordered.drop(if (first != null) 1 else 0).dropLast(if (last != null) 1 else 0)
+        if (middle.size < 2) return null
+        // Farthest first: from the farthest stop, work back toward the start.
+        val from = first?.point ?: origin
+        val to = last?.point ?: end ?: origin
+
+        val outcome = roadRouting.route(listOf(from) + middle.map { it.point } + to, optimize = true)
+        if (outcome is RoadRouting.Outcome.Failed) {
+            onRoadProblem(outcome)
+            return null
+        }
+        val result = (outcome as RoadRouting.Outcome.Ok).result
+        val order = result.order ?: return null
+        val newMiddle = order.map { middle[it] }
+        if (!farthest) {
+            // This answer is the whole final route, so its road miles can be shown right away.
+            roadCache[RoadMath.routeKey(listOf(from) + newMiddle.map { it.point } + to)] = result
+        }
+        return listOfNotNull(first) + newMiddle + listOfNotNull(last)
+    }
+
+    /** The route still to drive, in order: start, stops not done, and the end if returning. */
+    private fun currentRoute(): List<GeoPoint> {
+        val pending = stops.filter { !it.done }.map { it.point }
+        if (pending.isEmpty()) return emptyList()
+        val start = startPoint()
+        val path = if (start != null) listOf(start) + pending else pending
+        return if (returnsToStart && path.size > 1) path + path.first() else path
+    }
+
+    /** Looks up road miles for the current route, if they aren't known yet. */
+    private fun requestRoadMiles() {
+        if (!roadRouting.isAvailable || roadBlocked) return
+        val route = currentRoute()
+        if (route.size < 2) return
+        val key = RoadMath.routeKey(route)
+        if (roadCache.containsKey(key) || key == roadFailedKey || key == roadPendingKey) return
+
+        roadJob?.cancel()
+        roadPendingKey = key
+        updateSummary()
+        roadJob = lifecycleScope.launch {
+            delay(800) // wait for quick edits to settle
+            when (val outcome = roadRouting.route(route, optimize = false)) {
+                is RoadRouting.Outcome.Ok -> roadCache[key] = outcome.result
+                is RoadRouting.Outcome.Failed -> {
+                    roadFailedKey = key
+                    onRoadProblem(outcome)
+                }
+            }
+            if (roadPendingKey == key) roadPendingKey = null
+            updateSummary()
+            renderMap(fit = false)
+        }
+    }
+
+    private fun onRoadProblem(failed: RoadRouting.Outcome.Failed) {
+        when (failed.problem) {
+            RoadRouting.Problem.NOT_ENABLED -> {
+                roadBlocked = true
+                if (!roadHelpShown) {
+                    roadHelpShown = true
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.road_setup_title)
+                        .setMessage(R.string.road_setup_message)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
+            }
+            RoadRouting.Problem.MONTHLY_LIMIT -> {
+                roadBlocked = true
+                toast(getString(R.string.road_limit_reached))
+            }
+            // Offline or a passing error: keep straight-line miles and try again on the next change.
+            RoadRouting.Problem.NETWORK, RoadRouting.Problem.OTHER -> Unit
         }
     }
 
@@ -896,6 +1004,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         adapter.notifyItemRangeChanged(0, stops.size)
         updateSummary()
         renderMap(fitMap)
+        requestRoadMiles()
     }
 
     private fun updateSummary() {
@@ -904,27 +1013,29 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             summary.text = getString(R.string.empty_hint)
             return
         }
-        val start = startPoint()
-        val points = pending.map { it.point }
-        val length = when {
-            points.isEmpty() -> 0.0
-            start != null ->
-                RouteOptimizer.routeLength(start, points, start.takeIf { returnsToStart })
-            else ->
-                RouteOptimizer.routeLength(points.first(), points.drop(1), points.first().takeIf { returnsToStart })
+        val route = currentRoute()
+        val key = RoadMath.routeKey(route)
+        val road = roadCache[key]
+        summary.text = when {
+            road != null -> getString(
+                R.string.summary_road,
+                stops.size,
+                pending.size,
+                formatDistance(road.meters),
+                RoadMath.formatDuration(road.seconds),
+            )
+            route.size > 1 && key == roadPendingKey ->
+                getString(R.string.summary_road_loading, stops.size, pending.size)
+            else -> {
+                val length = if (route.size < 2) 0.0 else RouteOptimizer.routeLength(route.first(), route.drop(1), null)
+                getString(R.string.summary, stops.size, pending.size, formatDistance(length))
+            }
         }
-        summary.text = getString(
-            R.string.summary,
-            stops.size,
-            pending.size,
-            formatDistance(length),
-        )
     }
 
     private fun renderMap(fit: Boolean) {
         val map = googleMap ?: return
         map.clear()
-        val path = mutableListOf<LatLng>()
 
         home?.let {
             map.addMarker(
@@ -935,8 +1046,6 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             )
         }
         val start = startPoint()
-        if (start != null) path.add(LatLng(start.lat, start.lng))
-
         stops.forEachIndexed { i, stop ->
             val pos = LatLng(stop.lat, stop.lng)
             map.addMarker(
@@ -946,18 +1055,19 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                     .icon(numberedMarker(i + 1, stop.done))
                     .anchor(0.5f, 0.5f),
             )
-            if (!stop.done) path.add(pos)
         }
-        if (returnsToStart && path.size > 1) path.add(path.first())
 
-        if (path.size > 1) {
-            map.addPolyline(
-                PolylineOptions()
-                    .addAll(path)
-                    .width(8f)
-                    .color(ContextCompat.getColor(this, R.color.route_line))
-                    .geodesic(true),
-            )
+        // Follow the roads when known; otherwise a dashed straight line.
+        val route = currentRoute()
+        val road = roadCache[RoadMath.routeKey(route)]
+        val line = (road?.path ?: route).map { LatLng(it.lat, it.lng) }
+        if (line.size > 1) {
+            val options = PolylineOptions()
+                .addAll(line)
+                .width(if (road != null) 10f else 6f)
+                .color(ContextCompat.getColor(this, R.color.route_line))
+            if (road == null) options.pattern(listOf(Dash(24f), Gap(14f))).geodesic(true)
+            map.addPolyline(options)
         }
 
         if (!fit) return
