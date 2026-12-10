@@ -22,7 +22,7 @@ efficient order, then drive it with Google Maps.
     start, then work your way back, finishing near home.
   - **From my location** / **Return to start**: start where you are now, and
     optionally come back (used when home is off).
-- Numbered markers and the route line on a Google Map.
+- Numbered markers and the route line on an OpenStreetMap map.
 - **Navigate** opens Google Maps turn-by-turn. Google Maps allows 10 stops per
   trip, so longer routes are split into parts (stops 1–10, 11–20, …).
 - **Full-screen views**: the map and list buttons at the top show the map or
@@ -38,27 +38,22 @@ efficient order, then drive it with Google Maps.
 ## How optimization works
 
 The app first plans the order on the phone (nearest-neighbour, then 2-opt and
-Or-opt improvements) using straight-line distances. When road routing is on,
-it then asks the Google Routes API to re-order the stops by real driving
-(up to 25 stops at a time), keeping your start, end and farthest-first rules.
+Or-opt improvements). It then asks OSRM, a free OpenStreetMap routing
+service, to re-order the stops by real driving, keeping your start, end and
+farthest-first rules. If the service can't be reached, the phone's order is
+kept.
 
 ## Road miles
 
-With road routing on, the summary shows road miles and drive time for the
-stops still to do, and the map line follows the roads. The app never shows
-as-the-crow-flies miles: without road routing (or offline) it says road miles
-are unavailable, and the map line is dashed.
+The summary shows road miles and drive time for the stops still to do, and
+the map line follows the roads. These come from OSRM's free public servers
+(no account, key or card). The app never shows as-the-crow-flies miles: if
+the service can't be reached it says road miles are unavailable and the map
+line is dashed.
 
-To turn it on (uses the same API key as the map):
-
-1. Google Cloud Console → APIs & Services → Library → **Routes API** → Enable.
-2. APIs & Services → Credentials → edit your key → add **Routes API** to its
-   allowed APIs.
-3. Reopen TidyRoutes.
-
-Cost: the app asks only when the route changes, reuses answers, skips live
-traffic, and stops at 2,000 calls a month, well under Google's free monthly
-allowance for the Routes API. At the cap, road miles pause until next month.
+The free servers ask for light use, so the app only asks when the route
+changes, reuses answers, waits a second between requests and stops at 300
+requests a day.
 
 ## Getting the APK
 
@@ -67,18 +62,9 @@ Actions workflow, which runs the tests, builds `TidyRoutes.apk`, and attaches
 it to a new GitHub release. Open the latest release on your phone, download the
 APK, and allow installing from your browser when Android asks.
 
-## Showing the map (Google Maps API key)
+## Map
 
-Without a key the app still plans routes and navigates in the Google Maps app,
-but the in-app map is hidden. To turn it on:
+The in-app map is OpenStreetMap (via osmdroid). It needs no API key, account
+or billing. Map data © OpenStreetMap contributors.
 
-1. In the Google Cloud Console, create a project, enable **Maps SDK for
-   Android**, and create an API key (restrict it to Android apps with package
-   `com.mrhaynes.routeplanner` if you like).
-2. In this GitHub repo: Settings → Secrets and variables → Actions → New
-   repository secret, name `MAPS_API_KEY`, value = the key.
-3. Re-run the workflow (Actions → TidyRoutes APK → Run workflow) and install
-   the new APK.
-
-For local builds, put `MAPS_API_KEY=your-key` in `RoutePlanner/local.properties`
-and run `./gradlew assembleDebug`.
+For local builds, run `./gradlew assembleDebug` in `RoutePlanner/`.

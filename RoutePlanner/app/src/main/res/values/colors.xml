@@ -2,6 +2,7 @@
 <resources>
     <color name="brand">#1565C0</color>
     <color name="marker">#D32F2F</color>
+    <color name="home_marker">#1E88E5</color>
     <color name="route_line">#CC1565C0</color>
     <color name="launcher_background">#FFFFFF</color>
 </resources>

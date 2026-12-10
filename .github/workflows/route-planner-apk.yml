@@ -27,9 +27,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run tests and build APK
-        env:
-          # Optional. Add a repository secret named MAPS_API_KEY to show the map.
-          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug

@@ -37,6 +37,18 @@ class RoadMathTest {
     }
 
     @Test
+    fun buildsOsrmCoordinatesLongitudeFirst() {
+        val points = listOf(GeoPoint(41.7107, -72.2154), GeoPoint(41.712812, -72.196734))
+        assertEquals("-72.215400,41.710700;-72.196734,41.712812", RoadMath.osrmCoordinates(points))
+    }
+
+    @Test
+    fun turnsTripPositionsIntoVisitOrder() {
+        // Input 0 is visited first, input 2 second, input 3 third, input 1 last.
+        assertEquals(listOf(0, 2, 3, 1), RoadMath.visitOrder(listOf(0, 3, 1, 2)))
+    }
+
+    @Test
     fun routeKeyIgnoresTinyMovements() {
         val a = listOf(GeoPoint(41.712341, -72.215511), GeoPoint(41.6, -72.1))
         val b = listOf(GeoPoint(41.712349, -72.215519), GeoPoint(41.6, -72.1))

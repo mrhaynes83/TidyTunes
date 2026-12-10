@@ -64,6 +64,16 @@ object RoadMath {
         else String.format(Locale.US, "%d h %02d min", minutes / 60, minutes % 60)
     }
 
+    /** OSRM wants points as "lng,lat;lng,lat;...". */
+    fun osrmCoordinates(points: List<GeoPoint>): String =
+        points.joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.lng, it.lat) }
+
+    /**
+     * OSRM's trip answer gives each input point's position in the trip.
+     * This turns that into the input indexes in visiting order.
+     */
+    fun visitOrder(positions: List<Int>): List<Int> = positions.indices.sortedBy { positions[it] }
+
     /** Identifies a route so its road result can be reused (about 10 m precision). */
     fun routeKey(points: List<GeoPoint>): String =
         points.joinToString("|") { String.format(Locale.US, "%.4f,%.4f", it.lat, it.lng) }

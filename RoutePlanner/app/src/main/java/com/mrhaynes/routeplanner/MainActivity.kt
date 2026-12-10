@@ -10,8 +10,10 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -41,17 +43,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.SupportMapFragment
-import com.google.android.gms.maps.model.BitmapDescriptor
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.Dash
-import com.google.android.gms.maps.model.Gap
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.LatLngBounds
-import com.google.android.gms.maps.model.MarkerOptions
-import com.google.android.gms.maps.model.PolylineOptions
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +51,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -67,6 +70,7 @@ import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.resume
+import org.osmdroid.util.GeoPoint as MapPoint
 
 class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
@@ -108,10 +112,12 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     private var roadPendingKey: String? = null
     private var roadFailedKey: String? = null
     private var roadBlocked = false
-    private var roadHelpShown = false
 
     private val stops = mutableListOf<Stop>()
-    private var googleMap: GoogleMap? = null
+    private lateinit var mapView: MapView
+    private var myLocationOverlay: MyLocationNewOverlay? = null
+    // Markers and the route line, redrawn whenever the route changes.
+    private val routeOverlays = mutableListOf<Overlay>()
     private var lastLocation: GeoPoint? = null
     private var home: Home? = null
     private var busy = false
@@ -124,6 +130,13 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // OpenStreetMap tiles: identify the app, as the free tile servers ask, and cache tiles in app storage.
+        Configuration.getInstance().apply {
+            load(this@MainActivity, getSharedPreferences("osmdroid", MODE_PRIVATE))
+            userAgentValue = "TidyRoutes/${BuildConfig.VERSION_NAME} ($packageName)"
+            osmdroidBasePath = File(cacheDir, "osmdroid")
+            osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
+        }
         setContentView(R.layout.activity_main)
 
         store = StopStore(this)
@@ -175,7 +188,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         }
 
         setupList()
-        setupMap(savedInstanceState)
+        setupMap()
 
         findViewById<Button>(R.id.btn_add).setOnClickListener { addFromInput() }
         findViewById<Button>(R.id.btn_paste).setOnClickListener { showPasteDialog() }
@@ -197,6 +210,18 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
         ensureLocationPermission()
         refresh(fitMap = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView.onResume()
+        myLocationOverlay?.enableMyLocation()
+    }
+
+    override fun onPause() {
+        myLocationOverlay?.disableMyLocation()
+        mapView.onPause()
+        super.onPause()
     }
 
     // ---------- Full-screen views ----------
@@ -269,30 +294,31 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         touchHelper.attachToRecyclerView(list)
     }
 
-    private fun setupMap(savedInstanceState: Bundle?) {
-        val container = findViewById<FrameLayout>(R.id.map_container)
-        val notice = findViewById<TextView>(R.id.map_disabled)
-        if (!BuildConfig.HAS_MAPS_KEY) {
-            // Without an API key the map can't load, but planning and
-            // navigation through the Google Maps app still work.
-            notice.visibility = View.VISIBLE
-            return
-        }
-        notice.visibility = View.GONE
-        val fragment = if (savedInstanceState == null) {
-            SupportMapFragment.newInstance().also {
-                supportFragmentManager.beginTransaction().replace(container.id, it).commitNow()
-            }
-        } else {
-            supportFragmentManager.findFragmentById(container.id) as SupportMapFragment
-        }
-        fragment.getMapAsync { map ->
-            googleMap = map
-            map.uiSettings.isZoomControlsEnabled = true
-            map.setOnMapLongClickListener { latLng -> addFromMap(GeoPoint(latLng.latitude, latLng.longitude)) }
-            map.setOnMapLoadedCallback { renderMap(fit = true) }
-            enableMyLocationLayer()
-            renderMap(fit = true)
+    private fun setupMap() {
+        mapView = findViewById(R.id.map)
+        mapView.setTileSource(TileSourceFactory.MAPNIK)
+        mapView.setMultiTouchControls(true)
+        mapView.setTilesScaledToDpi(true)
+        mapView.zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
+        mapView.controller.setZoom(4.0)
+        mapView.controller.setCenter(MapPoint(39.8, -98.6))
+
+        // Long-press the map to add a stop there.
+        mapView.overlays.add(
+            MapEventsOverlay(object : MapEventsReceiver {
+                override fun singleTapConfirmedHelper(p: MapPoint?) = false
+                override fun longPressHelper(p: MapPoint?): Boolean {
+                    if (p == null) return false
+                    addFromMap(GeoPoint(p.latitude, p.longitude))
+                    return true
+                }
+            }),
+        )
+        mapView.addOnFirstLayoutListener { _, _, _, _, _ -> fitMap() }
+
+        // Credit OpenStreetMap, as its free map and routing data require.
+        findViewById<TextView>(R.id.map_credit).setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright")))
         }
     }
 
@@ -473,7 +499,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             }
             var ordered = order.map { toOrder[it] }
 
-            // Then let Google re-order by real driving, when it can.
+            // Then re-order by real driving, when the routing service can be reached.
             val byRoad = roadOptimize(origin, ordered, end)
             if (byRoad != null) ordered = byRoad
 
@@ -486,36 +512,35 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     }
 
     /**
-     * Asks Google for the best driving order of [ordered], keeping the same
-     * rules (fixed start, end, and farthest stop first). Null if road
-     * routing isn't available, so the straight-line order is kept.
+     * Asks the free routing service for the best driving order of
+     * [ordered], keeping the same rules (fixed start, end, and farthest
+     * stop first). Null if it can't be reached, so the phone's order is kept.
      */
     private suspend fun roadOptimize(origin: GeoPoint, ordered: List<Stop>, end: GeoPoint?): List<Stop>? {
-        if (!roadRouting.isAvailable || roadBlocked) return null
-        if (ordered.size > RoadRouting.MAX_INTERMEDIATES) return null
+        if (roadBlocked) return null
         val farthest = farthestFirst.isChecked
-        // Stops pinned in place; Google orders the ones in between.
+        // Farthest first: start at the farthest stop and finish heading back to the start.
         val first = if (farthest) ordered.first() else null
-        val last = if (!farthest && end == null) ordered.last() else null
-        val middle = ordered.drop(if (first != null) 1 else 0).dropLast(if (last != null) 1 else 0)
-        if (middle.size < 2) return null
-        // Farthest first: from the farthest stop, work back toward the start.
+        val rest = if (first != null) ordered.drop(1) else ordered
+        if (rest.size < 2) return null
         val from = first?.point ?: origin
-        val to = last?.point ?: end ?: origin
+        val fixedEnd = if (farthest) origin else null
+        val points = listOf(from) + rest.map { it.point } + listOfNotNull(fixedEnd)
+        if (points.size > RoadRouting.MAX_TRIP_POINTS) return null
 
-        val outcome = roadRouting.route(listOf(from) + middle.map { it.point } + to, optimize = true)
+        val outcome = roadRouting.trip(points, roundTrip = !farthest && end != null, fixedEnd = fixedEnd != null)
         if (outcome is RoadRouting.Outcome.Failed) {
             onRoadProblem(outcome)
             return null
         }
         val result = (outcome as RoadRouting.Outcome.Ok).result
-        val order = result.order ?: return null
-        val newMiddle = order.map { middle[it] }
+        val newRest = result.order.orEmpty().filter { it in 1..rest.size }.map { rest[it - 1] }
+        if (newRest.size != rest.size) return null
         if (!farthest) {
             // This answer is the whole final route, so its road miles can be shown right away.
-            roadCache[RoadMath.routeKey(listOf(from) + newMiddle.map { it.point } + to)] = result
+            roadCache[RoadMath.routeKey(listOf(origin) + newRest.map { it.point } + listOfNotNull(end))] = result
         }
-        return listOfNotNull(first) + newMiddle + listOfNotNull(last)
+        return listOfNotNull(first) + newRest
     }
 
     /** The route still to drive, in order: start, stops not done, and the end if returning. */
@@ -529,7 +554,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
     /** Looks up road miles for the current route, if they aren't known yet. */
     private fun requestRoadMiles() {
-        if (!roadRouting.isAvailable || roadBlocked) return
+        if (roadBlocked) return
         val route = currentRoute()
         if (route.size < 2) return
         val key = RoadMath.routeKey(route)
@@ -540,7 +565,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         updateSummary()
         roadJob = lifecycleScope.launch {
             delay(800) // wait for quick edits to settle
-            when (val outcome = roadRouting.route(route, optimize = false)) {
+            when (val outcome = roadRouting.route(route)) {
                 is RoadRouting.Outcome.Ok -> roadCache[key] = outcome.result
                 is RoadRouting.Outcome.Failed -> {
                     roadFailedKey = key
@@ -555,23 +580,12 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
     private fun onRoadProblem(failed: RoadRouting.Outcome.Failed) {
         when (failed.problem) {
-            RoadRouting.Problem.NOT_ENABLED -> {
-                roadBlocked = true
-                if (!roadHelpShown) {
-                    roadHelpShown = true
-                    AlertDialog.Builder(this)
-                        .setTitle(R.string.road_setup_title)
-                        .setMessage(R.string.road_setup_message)
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show()
-                }
-            }
-            RoadRouting.Problem.MONTHLY_LIMIT -> {
+            RoadRouting.Problem.DAILY_LIMIT -> {
                 roadBlocked = true
                 toast(getString(R.string.road_limit_reached))
             }
             // Offline or a passing error: try again on the next change.
-            RoadRouting.Problem.NETWORK, RoadRouting.Problem.OTHER -> Unit
+            RoadRouting.Problem.NETWORK, RoadRouting.Problem.NO_ROUTE -> Unit
         }
     }
 
@@ -736,7 +750,8 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     private fun showOnMap(stop: Stop) {
         if (viewMode == ViewMode.LIST) applyViewMode(ViewMode.SPLIT)
         mapContainer.post {
-            googleMap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(stop.lat, stop.lng), 16f))
+            mapView.controller.setZoom(17.0)
+            mapView.controller.animateTo(MapPoint(stop.lat, stop.lng))
         }
     }
 
@@ -965,9 +980,13 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         }
     }
 
-    @SuppressLint("MissingPermission")
+    /** Shows the blue "you are here" dot once location is allowed. */
     private fun enableMyLocationLayer() {
-        if (hasLocationPermission()) googleMap?.isMyLocationEnabled = true
+        if (!hasLocationPermission() || myLocationOverlay != null) return
+        myLocationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(this), mapView).also {
+            it.enableMyLocation()
+            mapView.overlays.add(1, it)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -1028,93 +1047,103 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 getString(R.string.summary_road_loading, stops.size, pending.size)
             // Never show as-the-crow-flies miles; say why road miles are missing instead.
             route.size < 2 -> getString(R.string.summary_counts, stops.size, pending.size)
-            !roadRouting.isAvailable || roadBlocked ->
-                getString(R.string.summary_road_off, stops.size, pending.size)
+            roadBlocked -> getString(R.string.summary_road_off, stops.size, pending.size)
             else -> getString(R.string.summary_road_unavailable, stops.size, pending.size)
         }
     }
 
     private fun renderMap(fit: Boolean) {
-        val map = googleMap ?: return
-        map.clear()
+        if (!::mapView.isInitialized) return
+        mapView.overlays.removeAll(routeOverlays)
+        routeOverlays.clear()
+        val density = resources.displayMetrics.density
 
-        home?.let {
-            map.addMarker(
-                MarkerOptions()
-                    .position(LatLng(it.lat, it.lng))
-                    .title(getString(R.string.home_label) + ": " + it.label)
-                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)),
-            )
-        }
-        val start = startPoint()
-        stops.forEachIndexed { i, stop ->
-            val pos = LatLng(stop.lat, stop.lng)
-            map.addMarker(
-                MarkerOptions()
-                    .position(pos)
-                    .title("${i + 1}. ${stop.label}")
-                    .icon(numberedMarker(i + 1, stop.done))
-                    .anchor(0.5f, 0.5f),
-            )
-        }
-
-        // Follow the roads when known; otherwise a dashed straight line.
+        // Route line first so the markers sit on top. It follows the roads
+        // when they're known; otherwise it's a dashed line between stops.
         val route = currentRoute()
         val road = roadCache[RoadMath.routeKey(route)]
-        val line = (road?.path ?: route).map { LatLng(it.lat, it.lng) }
+        val line = (road?.path ?: route).map { MapPoint(it.lat, it.lng) }
         if (line.size > 1) {
-            val options = PolylineOptions()
-                .addAll(line)
-                .width(if (road != null) 10f else 6f)
-                .color(ContextCompat.getColor(this, R.color.route_line))
-            if (road == null) options.pattern(listOf(Dash(24f), Gap(14f))).geodesic(true)
-            map.addPolyline(options)
+            routeOverlays.add(
+                Polyline(mapView).apply {
+                    setPoints(line)
+                    setInfoWindow(null)
+                    outlinePaint.color = ContextCompat.getColor(this@MainActivity, R.color.route_line)
+                    outlinePaint.strokeWidth = (if (road != null) 5f else 3f) * density
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    if (road == null) {
+                        outlinePaint.pathEffect = DashPathEffect(floatArrayOf(10 * density, 7 * density), 0f)
+                    }
+                },
+            )
         }
 
-        if (!fit) return
-        val all = stops.map { LatLng(it.lat, it.lng) } +
-            listOfNotNull(start?.let { LatLng(it.lat, it.lng) })
-        try {
+        home?.let {
+            routeOverlays.add(
+                marker(it.point, "H", ContextCompat.getColor(this, R.color.home_marker), getString(R.string.home_label) + ": " + it.label),
+            )
+        }
+        stops.forEachIndexed { i, stop ->
+            val color = if (stop.done) Color.GRAY else ContextCompat.getColor(this, R.color.marker)
+            routeOverlays.add(marker(stop.point, (i + 1).toString(), color, "${i + 1}. ${stop.label}"))
+        }
+        mapView.overlays.addAll(routeOverlays)
+        mapView.invalidate()
+        if (fit) fitMap()
+    }
+
+    /** Zooms the map to show every stop and the start. */
+    private fun fitMap() {
+        if (!::mapView.isInitialized) return
+        val points = stops.map { MapPoint(it.lat, it.lng) } +
+            listOfNotNull(startPoint()?.let { MapPoint(it.lat, it.lng) })
+        mapView.post {
+            if (mapView.width == 0 || mapView.height == 0) return@post
+            val box = if (points.size > 1) BoundingBox.fromGeoPointsSafe(points) else null
             when {
-                all.isEmpty() -> (lastLocation ?: home?.point)?.let {
-                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.lat, it.lng), 13f))
+                points.isEmpty() -> (lastLocation ?: home?.point)?.let {
+                    mapView.controller.setZoom(13.0)
+                    mapView.controller.setCenter(MapPoint(it.lat, it.lng))
                 }
-                all.size == 1 -> map.animateCamera(CameraUpdateFactory.newLatLngZoom(all[0], 14f))
-                else -> {
-                    val bounds = LatLngBounds.builder().apply { all.forEach { include(it) } }.build()
-                    val padding = (48 * resources.displayMetrics.density).toInt()
-                    map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padding))
+                box == null || (box.latitudeSpan < 0.002 && box.longitudeSpan < 0.002) -> {
+                    mapView.controller.setZoom(15.0)
+                    mapView.controller.setCenter(points.first())
                 }
+                else -> mapView.zoomToBoundingBox(box, false, (48 * resources.displayMetrics.density).toInt())
             }
-        } catch (e: IllegalStateException) {
-            // Map not laid out yet; the map-loaded callback will fit it.
         }
     }
 
-    private fun numberedMarker(number: Int, done: Boolean): BitmapDescriptor {
+    private fun marker(point: GeoPoint, text: String, color: Int, title: String) = Marker(mapView).apply {
+        position = MapPoint(point.lat, point.lng)
+        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+        icon = BitmapDrawable(resources, badge(text, color))
+        this.title = title
+    }
+
+    /** A round coloured badge with white text, used for numbered stops and home. */
+    private fun badge(text: String, fillColor: Int): Bitmap {
         val density = resources.displayMetrics.density
-        val size = ((if (number >= 100) 36 else 30) * density).toInt()
+        val size = ((if (text.length >= 3) 36 else 30) * density).toInt()
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val center = size / 2f
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (done) Color.GRAY else ContextCompat.getColor(this@MainActivity, R.color.marker)
-        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
         val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
             strokeWidth = 2 * density
         }
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
-            textSize = (if (number >= 100) 12 else 13) * density
+            textSize = (if (text.length >= 3) 12 else 13) * density
         }
         canvas.drawCircle(center, center, center - 2 * density, fill)
         canvas.drawCircle(center, center, center - 2 * density, ring)
-        canvas.drawText(number.toString(), center, center - (text.descent() + text.ascent()) / 2, text)
-        return BitmapDescriptorFactory.fromBitmap(bitmap)
+        canvas.drawText(text, center, center - (label.descent() + label.ascent()) / 2, label)
+        return bitmap
     }
 
     // ---------- Helpers ----------
