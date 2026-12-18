@@ -31,17 +31,21 @@ efficient order, then drive it with Google Maps.
 - **Export** (share button at the top): send the route as text (numbered
   stops plus Google Maps links), share or save it as a CSV spreadsheet, or
   copy it to the clipboard.
+- **Pin a stop**: tap it and choose "Pin as stop #N". Pinned stops (purple,
+  with a pin icon) keep their number when you optimize; the other stops are
+  arranged around them. Tap again to unpin.
 - Check off stops as you finish them; re-optimize the rest any time.
 - Drag stops to reorder by hand, swipe or tap the bin to delete.
 - Your stops are saved between sessions.
 
 ## How optimization works
 
-The app first plans the order on the phone (nearest-neighbour, then 2-opt and
-Or-opt improvements). It then asks OSRM, a free OpenStreetMap routing
-service, to re-order the stops by real driving, keeping your start, end and
-farthest-first rules. If the service can't be reached, the phone's order is
-kept.
+The app asks OSRM, a free OpenStreetMap routing service, for the road
+distance between every pair of stops (one request), then works out the order
+on the phone (nearest-neighbour, then 2-opt, Or-opt and swap improvements
+with random restarts), keeping your start, end, farthest-first rule and any
+pinned stops. If the service can't be reached it uses straight-line
+distances for the order and says so.
 
 ## Road miles
 

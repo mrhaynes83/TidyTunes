@@ -10,6 +10,8 @@ data class Stop(
     val lat: Double,
     val lng: Double,
     val done: Boolean = false,
+    /** Pinned stops keep their place in the list when the route is optimized. */
+    val pinned: Boolean = false,
 ) {
     val point get() = GeoPoint(lat, lng)
 }
@@ -35,6 +37,7 @@ class StopStore(context: Context) {
                     lat = o.getDouble("lat"),
                     lng = o.getDouble("lng"),
                     done = o.optBoolean("done", false),
+                    pinned = o.optBoolean("pinned", false),
                 )
             }
         } catch (e: Exception) {
@@ -51,7 +54,8 @@ class StopStore(context: Context) {
                     .put("label", it.label)
                     .put("lat", it.lat)
                     .put("lng", it.lng)
-                    .put("done", it.done),
+                    .put("done", it.done)
+                    .put("pinned", it.pinned),
             )
         }
         prefs.edit().putString(KEY_STOPS, array.toString()).apply()

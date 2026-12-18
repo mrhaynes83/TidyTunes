@@ -69,10 +69,26 @@ object RoadMath {
         points.joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.lng, it.lat) }
 
     /**
-     * OSRM's trip answer gives each input point's position in the trip.
-     * This turns that into the input indexes in visiting order.
+     * Road distances can differ by direction (one-way streets). The route
+     * optimizer needs the same distance both ways, so this averages them.
+     * A missing distance (null) uses the other direction, or [fallback].
      */
-    fun visitOrder(positions: List<Int>): List<Int> = positions.indices.sortedBy { positions[it] }
+    fun symmetrize(raw: List<List<Double?>>, fallback: (Int, Int) -> Double): Array<DoubleArray> {
+        val n = raw.size
+        return Array(n) { i ->
+            DoubleArray(n) { j ->
+                val there = raw[i].getOrNull(j)
+                val back = raw.getOrNull(j)?.getOrNull(i)
+                when {
+                    i == j -> 0.0
+                    there != null && back != null -> (there + back) / 2
+                    there != null -> there
+                    back != null -> back
+                    else -> fallback(i, j)
+                }
+            }
+        }
+    }
 
     /** Identifies a route so its road result can be reused (about 10 m precision). */
     fun routeKey(points: List<GeoPoint>): String =

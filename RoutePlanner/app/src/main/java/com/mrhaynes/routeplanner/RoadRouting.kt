@@ -16,8 +16,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Road distances, drive times, road-following lines and driving order from
- * OSRM, a free OpenStreetMap routing service. No account, key or card.
+ * Road distances, drive times and road-following lines from OSRM, a free
+ * OpenStreetMap routing service. No account, key or card.
  *
  * The public servers ask for light use, so calls are spaced at least a
  * second apart and capped per day; a second public server is tried if the
@@ -29,8 +29,6 @@ class RoadRouting(private val context: Context) {
         val meters: Double,
         val seconds: Long,
         val path: List<GeoPoint>,
-        /** For a trip: the input points' indexes in the order to visit them. */
-        val order: List<Int>?,
     )
 
     enum class Problem { DAILY_LIMIT, NETWORK, NO_ROUTE }
@@ -46,7 +44,7 @@ class RoadRouting(private val context: Context) {
 
     /** Drives through [points] in the given order. */
     suspend fun route(points: List<GeoPoint>): Outcome {
-        if (points.size < 2) return Outcome.Ok(Result(0.0, 0, points, null))
+        if (points.size < 2) return Outcome.Ok(Result(0.0, 0, points))
         var meters = 0.0
         var seconds = 0L
         val path = mutableListOf<GeoPoint>()
@@ -65,39 +63,36 @@ class RoadRouting(private val context: Context) {
             val line = decode(route, part)
             path += if (path.isEmpty()) line else line.drop(1)
         }
-        return Outcome.Ok(Result(meters, seconds, path, null))
+        return Outcome.Ok(Result(meters, seconds, path))
+    }
+
+    sealed class MatrixOutcome {
+        class Ok(val meters: Array<DoubleArray>) : MatrixOutcome()
+        class Failed(val problem: Problem) : MatrixOutcome()
     }
 
     /**
-     * Finds the best driving order. Starts at the first point; with
-     * [roundTrip] it comes back to it, with [fixedEnd] it finishes at the
-     * last point, otherwise it ends wherever is best.
+     * Road distance in meters between every pair of [points], in one request
+     * (the same both ways, for the route optimizer).
      */
-    suspend fun trip(points: List<GeoPoint>, roundTrip: Boolean, fixedEnd: Boolean): Outcome {
-        if (points.size > MAX_TRIP_POINTS) return Outcome.Failed(Problem.NO_ROUTE, "Too many stops")
-        val destination = if (fixedEnd) "last" else "any"
-        val query = "trip/v1/driving/${RoadMath.osrmCoordinates(points)}" +
-            "?roundtrip=$roundTrip&source=first&destination=$destination&overview=full&geometries=polyline&steps=false"
+    suspend fun distanceMatrix(points: List<GeoPoint>): MatrixOutcome {
+        if (points.size > MAX_TABLE_POINTS) return MatrixOutcome.Failed(Problem.NO_ROUTE)
+        val query = "table/v1/driving/${RoadMath.osrmCoordinates(points)}?annotations=distance"
         val json = when (val call = call(query)) {
             is Call.Ok -> call.json
-            is Call.Failed -> return call.outcome
+            is Call.Failed -> return MatrixOutcome.Failed(call.outcome.problem)
         }
-        val trips = json.optJSONArray("trips")
-        val waypoints = json.optJSONArray("waypoints")
-        if (trips == null || trips.length() != 1 || waypoints == null || waypoints.length() != points.size) {
-            return Outcome.Failed(Problem.NO_ROUTE)
+        val rows = json.optJSONArray("distances")
+        if (rows == null || rows.length() != points.size) return MatrixOutcome.Failed(Problem.NO_ROUTE)
+        val raw = List(points.size) { i ->
+            val row = rows.optJSONArray(i)
+            List(points.size) { j ->
+                if (row == null || row.isNull(j)) null else row.optDouble(j).takeIf { !it.isNaN() }
+            }
         }
-        val trip = trips.getJSONObject(0)
-        val positions = List(waypoints.length()) { waypoints.getJSONObject(it).optInt("waypoint_index", -1) }
-        if (positions.sorted() != points.indices.toList()) return Outcome.Failed(Problem.NO_ROUTE)
-        return Outcome.Ok(
-            Result(
-                meters = trip.optDouble("distance", 0.0),
-                seconds = trip.optDouble("duration", 0.0).toLong(),
-                path = decode(trip, points),
-                order = RoadMath.visitOrder(positions),
-            ),
-        )
+        // No road between two points (rare): treat them as far apart.
+        val meters = RoadMath.symmetrize(raw) { i, j -> RouteOptimizer.distanceMeters(points[i], points[j]) * 3 }
+        return MatrixOutcome.Ok(meters)
     }
 
     private fun decode(route: JSONObject, fallback: List<GeoPoint>): List<GeoPoint> {
@@ -176,8 +171,8 @@ class RoadRouting(private val context: Context) {
     }
 
     companion object {
-        /** Most stops the free trip service is asked to order at once. */
-        const val MAX_TRIP_POINTS = 80
+        /** Most points (start plus stops) sent for one road-distance table. */
+        const val MAX_TABLE_POINTS = 100
 
         private const val MAX_ROUTE_POINTS = 50
         private const val MIN_GAP_MS = 1100L

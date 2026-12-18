@@ -24,6 +24,11 @@
     <string name="mark_not_done">Mark not done</string>
     <string name="navigate_here">Navigate to this stop</string>
     <string name="show_on_map">Show on map</string>
+    <string name="pinned">pinned</string>
+    <string name="pin_stop">Pin as stop #%1$d (Optimize won\'t move it)</string>
+    <string name="unpin_stop">Unpin (let Optimize move it)</string>
+    <string name="pinned_toast">Stop #%1$d pinned. Optimize will keep it there.</string>
+    <string name="unpinned_toast">Stop unpinned</string>
     <string name="start_label">start</string>
 
     <string name="empty_hint">Add stops by typing an address, tapping Paste to pull addresses out of any text, or long-pressing the map.</string>

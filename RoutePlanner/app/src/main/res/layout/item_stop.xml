@@ -25,6 +25,15 @@
         android:textSize="13sp"
         android:textStyle="bold" />
 
+    <ImageView
+        android:id="@+id/stop_pin"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:layout_marginStart="8dp"
+        android:contentDescription="@string/pinned"
+        android:src="@drawable/ic_pin"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/stop_label"
         android:layout_width="0dp"

@@ -30,6 +30,7 @@ class StopAdapter(
         val done: CheckBox = view.findViewById(R.id.stop_done)
         val delete: ImageButton = view.findViewById(R.id.stop_delete)
         val handle: ImageView = view.findViewById(R.id.stop_handle)
+        val pin: ImageView = view.findViewById(R.id.stop_pin)
     }
 
     override fun getItemCount() = stops.size
@@ -42,6 +43,8 @@ class StopAdapter(
         val stop = stops[position]
         holder.number.text = (position + 1).toString()
         holder.number.isEnabled = !stop.done
+        holder.number.setBackgroundResource(if (stop.pinned) R.drawable.number_badge_pinned else R.drawable.number_badge)
+        holder.pin.visibility = if (stop.pinned) View.VISIBLE else View.GONE
         holder.label.text = stop.label
         holder.label.paintFlags = if (stop.done) {
             holder.label.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG

@@ -491,56 +491,35 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             val fixedFirst: Stop? = if (base == null) pending.first() else null
             val toOrder = if (fixedFirst != null) pending.drop(1) else pending
             val origin: GeoPoint = base ?: pending.first().point
-            val end = if (returnsToStart) origin else null
 
-            val points = toOrder.map { it.point }
-            val order = withContext(Dispatchers.Default) {
-                RouteOptimizer.plan(origin, points, returnsToStart, farthestFirst.isChecked)
+            // Pinned stops keep their number: work out their place among the stops being ordered.
+            val leading = completed.size + (if (fixedFirst != null) 1 else 0)
+            val pins = toOrder.withIndex()
+                .filter { it.value.pinned }
+                .associate { (i, stop) -> i to stops.indexOf(stop) - leading }
+
+            // Road distances between every pair of points, from the free routing
+            // service; straight-line ones if it can't be reached.
+            val points = listOf(origin) + toOrder.map { it.point }
+            val roadDistances = if (roadBlocked) null else when (val m = roadRouting.distanceMatrix(points)) {
+                is RoadRouting.MatrixOutcome.Ok -> m.meters
+                is RoadRouting.MatrixOutcome.Failed -> {
+                    onRoadProblem(m.problem)
+                    null
+                }
             }
-            var ordered = order.map { toOrder[it] }
-
-            // Then re-order by real driving, when the routing service can be reached.
-            val byRoad = roadOptimize(origin, ordered, end)
-            if (byRoad != null) ordered = byRoad
+            val distances = roadDistances ?: RouteOptimizer.matrix(points)
+            val order = withContext(Dispatchers.Default) {
+                RouteOptimizer.planMatrix(distances, returnsToStart, farthestFirst.isChecked, pins)
+            }
+            val ordered = order.map { toOrder[it] }
 
             stops.clear()
             stops.addAll(completed + listOfNotNull(fixedFirst) + ordered)
             adapter.notifyDataSetChanged()
             refresh(fitMap = true)
-            toast(getString(if (byRoad != null) R.string.optimized_by_road else R.string.optimized_straight))
+            toast(getString(if (roadDistances != null) R.string.optimized_by_road else R.string.optimized_straight))
         }
-    }
-
-    /**
-     * Asks the free routing service for the best driving order of
-     * [ordered], keeping the same rules (fixed start, end, and farthest
-     * stop first). Null if it can't be reached, so the phone's order is kept.
-     */
-    private suspend fun roadOptimize(origin: GeoPoint, ordered: List<Stop>, end: GeoPoint?): List<Stop>? {
-        if (roadBlocked) return null
-        val farthest = farthestFirst.isChecked
-        // Farthest first: start at the farthest stop and finish heading back to the start.
-        val first = if (farthest) ordered.first() else null
-        val rest = if (first != null) ordered.drop(1) else ordered
-        if (rest.size < 2) return null
-        val from = first?.point ?: origin
-        val fixedEnd = if (farthest) origin else null
-        val points = listOf(from) + rest.map { it.point } + listOfNotNull(fixedEnd)
-        if (points.size > RoadRouting.MAX_TRIP_POINTS) return null
-
-        val outcome = roadRouting.trip(points, roundTrip = !farthest && end != null, fixedEnd = fixedEnd != null)
-        if (outcome is RoadRouting.Outcome.Failed) {
-            onRoadProblem(outcome)
-            return null
-        }
-        val result = (outcome as RoadRouting.Outcome.Ok).result
-        val newRest = result.order.orEmpty().filter { it in 1..rest.size }.map { rest[it - 1] }
-        if (newRest.size != rest.size) return null
-        if (!farthest) {
-            // This answer is the whole final route, so its road miles can be shown right away.
-            roadCache[RoadMath.routeKey(listOf(origin) + newRest.map { it.point } + listOfNotNull(end))] = result
-        }
-        return listOfNotNull(first) + newRest
     }
 
     /** The route still to drive, in order: start, stops not done, and the end if returning. */
@@ -569,7 +548,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 is RoadRouting.Outcome.Ok -> roadCache[key] = outcome.result
                 is RoadRouting.Outcome.Failed -> {
                     roadFailedKey = key
-                    onRoadProblem(outcome)
+                    onRoadProblem(outcome.problem)
                 }
             }
             if (roadPendingKey == key) roadPendingKey = null
@@ -578,8 +557,8 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         }
     }
 
-    private fun onRoadProblem(failed: RoadRouting.Outcome.Failed) {
-        when (failed.problem) {
+    private fun onRoadProblem(problem: RoadRouting.Problem) {
+        when (problem) {
             RoadRouting.Problem.DAILY_LIMIT -> {
                 roadBlocked = true
                 toast(getString(R.string.road_limit_reached))
@@ -728,9 +707,11 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     override fun onStopClicked(position: Int) {
         val stop = stops[position]
         val toggle = if (stop.done) R.string.mark_not_done else R.string.mark_done
+        val pin = if (stop.pinned) getString(R.string.unpin_stop) else getString(R.string.pin_stop, position + 1)
         val options = arrayOf(
             getString(R.string.navigate_here),
             getString(R.string.show_on_map),
+            pin,
             getString(toggle),
             getString(R.string.delete),
         )
@@ -740,11 +721,22 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 when (which) {
                     0 -> navigateTo(stop)
                     1 -> showOnMap(stop)
-                    2 -> onDoneChanged(position, !stop.done)
-                    3 -> onDeleteClicked(position)
+                    2 -> togglePin(position)
+                    3 -> onDoneChanged(position, !stop.done)
+                    4 -> onDeleteClicked(position)
                 }
             }
             .show()
+    }
+
+    /** Pinned stops keep their number when the route is optimized. */
+    private fun togglePin(position: Int) {
+        if (position !in stops.indices) return
+        val pinned = !stops[position].pinned
+        stops[position] = stops[position].copy(pinned = pinned)
+        adapter.notifyItemChanged(position)
+        refresh()
+        toast(if (pinned) getString(R.string.pinned_toast, position + 1) else getString(R.string.unpinned_toast))
     }
 
     private fun showOnMap(stop: Stop) {
@@ -1084,8 +1076,13 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             )
         }
         stops.forEachIndexed { i, stop ->
-            val color = if (stop.done) Color.GRAY else ContextCompat.getColor(this, R.color.marker)
-            routeOverlays.add(marker(stop.point, (i + 1).toString(), color, "${i + 1}. ${stop.label}"))
+            val color = when {
+                stop.done -> Color.GRAY
+                stop.pinned -> ContextCompat.getColor(this, R.color.pinned_marker)
+                else -> ContextCompat.getColor(this, R.color.marker)
+            }
+            val title = "${i + 1}. ${stop.label}" + if (stop.pinned) " (" + getString(R.string.pinned) + ")" else ""
+            routeOverlays.add(marker(stop.point, (i + 1).toString(), color, title))
         }
         mapView.overlays.addAll(routeOverlays)
         mapView.invalidate()

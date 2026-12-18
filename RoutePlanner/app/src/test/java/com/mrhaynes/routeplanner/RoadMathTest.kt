@@ -43,9 +43,19 @@ class RoadMathTest {
     }
 
     @Test
-    fun turnsTripPositionsIntoVisitOrder() {
-        // Input 0 is visited first, input 2 second, input 3 third, input 1 last.
-        assertEquals(listOf(0, 2, 3, 1), RoadMath.visitOrder(listOf(0, 3, 1, 2)))
+    fun averagesRoadDistancesBothWays() {
+        val raw = listOf(
+            listOf(0.0, 100.0, null),
+            listOf(120.0, 0.0, null),
+            listOf(300.0, null, 0.0),
+        )
+        val m = RoadMath.symmetrize(raw) { _, _ -> 999.0 }
+        assertEquals(110.0, m[0][1], 1e-9)
+        assertEquals(110.0, m[1][0], 1e-9)
+        assertEquals(300.0, m[0][2], 1e-9) // only one direction known
+        assertEquals(300.0, m[2][0], 1e-9)
+        assertEquals(999.0, m[1][2], 1e-9) // neither direction known
+        assertEquals(0.0, m[2][2], 1e-9)
     }
 
     @Test

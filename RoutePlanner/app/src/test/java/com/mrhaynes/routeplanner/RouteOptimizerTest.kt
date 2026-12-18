@@ -86,6 +86,63 @@ class RouteOptimizerTest {
     }
 
     @Test
+    fun pinnedStopsKeepTheirPositions() {
+        val random = Random(5)
+        repeat(20) { round ->
+            val home = randomPoints(1, random)[0]
+            val stops = randomPoints(25, random)
+            // Pin stop 3 at position 0, stop 10 at position 7 and stop 20 last.
+            val pins = mapOf(3 to 0, 10 to 7, 20 to 24)
+            for (farthest in listOf(false, true)) {
+                val order = RouteOptimizer.plan(home, stops, returnToBase = round % 2 == 0, farthestFirst = farthest, pins = pins)
+                assertEquals(stops.indices.toList(), order.sorted())
+                assertEquals(3, order[0])
+                assertEquals(10, order[7])
+                assertEquals(20, order[24])
+            }
+        }
+    }
+
+    @Test
+    fun pinnedRouteMatchesBruteForceOnSmallRoutes() {
+        val random = Random(9)
+        var worst = 1.0
+        repeat(15) {
+            val home = randomPoints(1, random)[0]
+            val stops = randomPoints(7, random)
+            val pins = mapOf(it % 7 to (it * 3) % 7)
+            for (returnHome in listOf(true, false)) {
+                val end = if (returnHome) home else null
+                val order = RouteOptimizer.plan(home, stops, returnHome, farthestFirst = false, pins = pins)
+                val got = RouteOptimizer.routeLength(home, order.map { stops[it] }, end)
+                val best = permutations(stops.indices.toList())
+                    .filter { perm -> pins.all { (stop, pos) -> perm[pos] == stop } }
+                    .minOf { perm -> RouteOptimizer.routeLength(home, perm.map { stops[it] }, end) }
+                worst = maxOf(worst, got / best)
+            }
+        }
+        // The search is a heuristic; with pins it should still land on (or extremely near) the best order.
+        assertTrue("worst ratio $worst", worst < 1.0001)
+    }
+
+    @Test
+    fun pinsAreClampedAndNeverCollide() {
+        // Two stops want position 1 and one wants a position past the end.
+        val placed = RouteOptimizer.normalizePins(mapOf(0 to 1, 1 to 1, 2 to 9), n = 4)
+        assertEquals(mapOf(1 to 0, 2 to 1, 3 to 2), placed)
+    }
+
+    @Test
+    fun userPinBeatsFarthestFirst() {
+        val home = GeoPoint(40.0, -74.0)
+        val steps = listOf(5, 2, 9, 1)
+        val stops = steps.map { GeoPoint(40.0 + it * 0.01, -74.0) }
+        // Stop with step 1 (index 3) is pinned first, so the farthest stop can't go first.
+        val order = RouteOptimizer.plan(home, stops, returnToBase = true, farthestFirst = true, pins = mapOf(3 to 0))
+        assertEquals(3, order.first())
+    }
+
+    @Test
     fun trivialInputs() {
         val start = GeoPoint(0.0, 0.0)
         assertEquals(emptyList<Int>(), RouteOptimizer.optimize(start, emptyList(), start))
