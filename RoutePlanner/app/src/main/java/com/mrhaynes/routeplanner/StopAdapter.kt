@@ -27,7 +27,6 @@ class StopAdapter(
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
         val number: TextView = view.findViewById(R.id.stop_number)
         val name: TextView = view.findViewById(R.id.stop_name)
-        val label: TextView = view.findViewById(R.id.stop_label)
         val done: CheckBox = view.findViewById(R.id.stop_done)
         val delete: ImageButton = view.findViewById(R.id.stop_delete)
         val handle: ImageView = view.findViewById(R.id.stop_handle)
@@ -46,18 +45,14 @@ class StopAdapter(
         holder.number.isEnabled = !stop.done
         holder.number.setBackgroundResource(if (stop.pinned) R.drawable.number_badge_pinned else R.drawable.number_badge)
         holder.pin.visibility = if (stop.pinned) View.VISIBLE else View.GONE
-        // Shop name in large text with the address small underneath; just the address if there's no name.
+        // Just the shop name; the address only when a stop has no name.
         holder.name.text = stop.title
-        holder.label.text = stop.label
-        holder.label.visibility = if (stop.name.isNotBlank()) View.VISIBLE else View.GONE
-        for (text in listOf(holder.name, holder.label)) {
-            text.paintFlags = if (stop.done) {
-                text.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-            } else {
-                text.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-            }
-            text.alpha = if (stop.done) 0.5f else 1f
+        holder.name.paintFlags = if (stop.done) {
+            holder.name.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+        } else {
+            holder.name.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
         }
+        holder.name.alpha = if (stop.done) 0.5f else 1f
 
         holder.done.setOnCheckedChangeListener(null)
         holder.done.isChecked = stop.done

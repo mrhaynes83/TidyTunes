@@ -13,9 +13,9 @@ efficient order, then drive it with Google Maps.
   lines are joined back up. You get a ticked list to review before they're
   added. Works best with US and Canadian addresses; PO boxes are skipped.
 - **Shop names**: when pasted text has a name before the address (like
-  "1. Dollar General 651 Windham Rd"), the list shows the name in large text
-  with the address underneath. Tap a stop and choose "Edit name" to add or
-  change a name.
+  "1. Dollar General 651 Windham Rd"), the list shows just the name (the
+  address only for stops with no name). Tap a stop and choose "Edit name" to
+  add or change a name.
 - **Undo** brings back deleted stops (single deletes, swipes, "Remove
   completed" and "Remove all"), from the button on the message that appears
   or the undo arrow at the top.
