@@ -108,8 +108,17 @@ object AddressExtractor {
         RegexOption.IGNORE_CASE,
     )
 
+    /** An address found in text, with the place name written just before it, if any. */
+    data class Found(val address: String, val name: String = "")
+
     /** Returns the addresses found in [text], in the order they appear, without duplicates. */
-    fun extract(text: String): List<String> {
+    fun extract(text: String): List<String> = extractWithNames(text).map { it.address }
+
+    /**
+     * Like [extract], but also picks up the name written before each address,
+     * such as "Dollar General" in "1. Dollar General 651 Windham Rd".
+     */
+    fun extractWithNames(text: String): List<Found> {
         val flat = flatten(text)
         val matches = (WITH_SUFFIX.findAll(flat) + WITH_LOCALITY.findAll(flat))
             .map { it.range }
@@ -128,8 +137,50 @@ object AddressExtractor {
         }
 
         val seen = HashSet<String>()
-        return chosen.map { clean(flat.substring(it)) }
-            .filter { it.isNotEmpty() && seen.add(key(it)) }
+        val found = mutableListOf<Found>()
+        var previousEnd = 0
+        for (range in chosen) {
+            val address = clean(flat.substring(range))
+            val name = nameBefore(flat.substring(previousEnd, range.first))
+            previousEnd = range.last + 1
+            if (address.isNotEmpty() && seen.add(key(address))) found.add(Found(address, name))
+        }
+        return found
+    }
+
+    /**
+     * The place name in the text just before an address: on the same line
+     * ("1. Dollar General 651 ..."), or on the line above when that line is a
+     * short name with no numbers ("Jane Doe" then the address).
+     */
+    private fun nameBefore(before: String): String {
+        val parts = before.split(", ")
+        cleanName(parts.last())?.let { return it }
+        val above = parts.getOrNull(parts.size - 2) ?: return ""
+        if (above.any { it.isDigit() }) return ""
+        return cleanName(above) ?: ""
+    }
+
+    private val LIST_NUMBER = Regex("""^(?:(?:stop|no\.?|#)\s*)?\d{1,3}\s*[.):\-–—]\s*""", RegexOption.IGNORE_CASE)
+    private val EDGE_PUNCTUATION = Regex("""^[\s\-–—•*:,(]+|[\s\-–—•*:,(]+$""")
+    private val FILLER_WORDS = setOf(
+        "at", "to", "by", "of", "on", "in", "the", "and", "then", "also", "stop", "visit", "go", "head",
+        "deliver", "delivery", "ship", "drop", "off", "pickup", "pick", "up", "address", "location",
+    )
+
+    /** Tidies a candidate name, or null if what's left doesn't look like one. */
+    private fun cleanName(raw: String): String? {
+        var name = raw.trim().replace(LIST_NUMBER, "")
+        // "Customer: Acme Corp" -> "Acme Corp"; "Deliver to:" -> "".
+        if (':' in name) name = name.substringAfterLast(':')
+        name = name.replace(EDGE_PUNCTUATION, "")
+        // Drop leftover joining words at the end, e.g. "Pickup at", "Also stop by".
+        val words = name.split(Regex("""\s+""")).filter { it.isNotEmpty() }.toMutableList()
+        while (words.isNotEmpty() && words.last().lowercase() in FILLER_WORDS) words.removeAt(words.size - 1)
+        while (words.isNotEmpty() && words.first().lowercase() in FILLER_WORDS) words.removeAt(0)
+        name = words.joinToString(" ").replace(EDGE_PUNCTUATION, "")
+        val looksLikeName = name.length in 2..60 && words.size in 1..6 && name.any { it.isLetter() }
+        return name.takeIf { looksLikeName }
     }
 
     /** True if the address names a city/state or ZIP, so it can be looked up anywhere. */

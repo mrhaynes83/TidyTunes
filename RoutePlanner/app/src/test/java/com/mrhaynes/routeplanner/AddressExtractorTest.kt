@@ -135,6 +135,51 @@ class AddressExtractorTest {
     }
 
     @Test
+    fun picksUpPlaceNamesFromARouteSheet() {
+        val text = """
+            1. Dollar general 651  windham road willimantic Ct
+            Normal dollar general follow the shelf tags.
+
+            2. Bobs windham iga 422 Windham road willimantic ct
+            Stateline bill as 28316 takis
+
+            3. Tony’s pizza 117 Main Street willimantic ct
+            Next shelf 501-3 rows 511-1 row and 561-1 row
+
+            4. Willimantic Mobil 18 boston post road wilimantic under misc
+            5. Chuckys ash and Jackson 407 Jackson street willimantic ct Top shelf
+            7. Yatco 187 willimantic road Chaplin ct
+        """.trimIndent()
+        assertEquals(
+            listOf("Dollar general", "Bobs windham iga", "Tony’s pizza", "Willimantic Mobil", "Chuckys ash and Jackson", "Yatco"),
+            AddressExtractor.extractWithNames(text).map { it.name },
+        )
+    }
+
+    @Test
+    fun picksUpNamesFromEmailsAndSpreadsheetsButNotJunk() {
+        val email = """
+            Order #48213 - 3 boxes - ${'$'}45.99
+            Deliver to: 123 Main St, Springfield, IL 62704
+            Jane Doe
+            4500 W Elm Avenue Apt 12
+            Chicago, IL 60601
+            Also stop by 1600 Pennsylvania Ave NW, Washington, DC 20500 before 5 pm.
+            Customer: Acme Corp, 500 Technology Square Suite 200 Cambridge MA 02139.
+            2. Jones — 9001 Highway 50 W, Carson City, NV 89701
+            Pickup at 1 Yonge St, Toronto, ON M5E 1E5
+        """.trimIndent()
+        assertEquals(
+            listOf("", "Jane Doe", "", "Acme Corp", "Jones", ""),
+            AddressExtractor.extractWithNames(email).map { it.name },
+        )
+        val sheet = "Name\tAddress\tCity\tState\tZip\tPhone\n" +
+            "Bob Smith\t77 Oak Dr\tAustin\tTX\t78701\t512-555-0100\n" +
+            "Ann Lee\t9 Pine Rd\tDallas\tTX\t75201\t214-555-0111\n"
+        assertEquals(listOf("Bob Smith", "Ann Lee"), AddressExtractor.extractWithNames(sheet).map { it.name })
+    }
+
+    @Test
     fun ignoresTextWithNoAddresses() {
         val text = """
             Meeting moved to 3 pm on 10/22. Bring 2 laptops and 15 copies.

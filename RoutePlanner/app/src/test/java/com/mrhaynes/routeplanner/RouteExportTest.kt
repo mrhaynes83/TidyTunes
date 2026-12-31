@@ -7,7 +7,7 @@ class RouteExportTest {
 
     private val home = RouteExport.Place("Home", "10 Elm St, Willimantic, CT 06226", GeoPoint(41.71, -72.21))
     private val rows = listOf(
-        RouteExport.Row(1, "651 Windham Rd, Willimantic, CT 06226", GeoPoint(41.7, -72.2), done = true),
+        RouteExport.Row(1, "651 Windham Rd, Willimantic, CT 06226", GeoPoint(41.7, -72.2), done = true, name = "Dollar General"),
         RouteExport.Row(2, "117 Main St, Willimantic, CT 06226", GeoPoint(41.712345, -72.2155), done = false),
     )
 
@@ -26,7 +26,7 @@ class RouteExportTest {
             2 stops · about 3.1 mi
 
             Home: 10 Elm St, Willimantic, CT 06226
-            1. 651 Windham Rd, Willimantic, CT 06226 (done)
+            1. Dollar General – 651 Windham Rd, Willimantic, CT 06226 (done)
             2. 117 Main St, Willimantic, CT 06226
             Home: 10 Elm St, Willimantic, CT 06226
 
@@ -42,14 +42,14 @@ class RouteExportTest {
     fun buildsCsvWithQuotedAddresses() {
         val csv = RouteExport.csv(rows, start = home, end = null)
         val lines = csv.trimEnd().lines()
-        assertEquals("Stop,Address,Latitude,Longitude,Status,Google Maps", lines[0])
+        assertEquals("Stop,Name,Address,Latitude,Longitude,Status,Google Maps", lines[0])
         assertEquals(
-            "Home,\"10 Elm St, Willimantic, CT 06226\",41.710000,-72.210000,," +
+            "Home,,\"10 Elm St, Willimantic, CT 06226\",41.710000,-72.210000,," +
                 "\"https://www.google.com/maps/search/?api=1&query=41.710000,-72.210000\"",
             lines[1],
         )
         assertEquals(
-            "2,\"117 Main St, Willimantic, CT 06226\",41.712345,-72.215500,To do," +
+            "2,,\"117 Main St, Willimantic, CT 06226\",41.712345,-72.215500,To do," +
                 "\"https://www.google.com/maps/search/?api=1&query=41.712345,-72.215500\"",
             lines[3],
         )
@@ -63,7 +63,7 @@ class RouteExportTest {
             RouteExport.Row(2, "=HYPERLINK(\"x\")", GeoPoint(0.0, 0.0), false),
         )
         val lines = RouteExport.csv(tricky, null, null).trimEnd().lines()
-        assertEquals("\"Bob's \"\"Shop\"\", Rear\"", lines[1].split(",0.000000")[0].substringAfter("1,"))
-        assertEquals("\"'=HYPERLINK(\"\"x\"\")\"", lines[2].split(",0.000000")[0].substringAfter("2,"))
+        assertEquals("\"Bob's \"\"Shop\"\", Rear\"", lines[1].split(",0.000000")[0].substringAfter("1,,"))
+        assertEquals("\"'=HYPERLINK(\"\"x\"\")\"", lines[2].split(",0.000000")[0].substringAfter("2,,"))
     }
 }

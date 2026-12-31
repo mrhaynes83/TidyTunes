@@ -44,6 +44,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -114,6 +115,9 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     private var roadBlocked = false
 
     private val stops = mutableListOf<Stop>()
+
+    // Recently deleted stops (with where they were), newest last, for Undo.
+    private val deletedHistory = ArrayDeque<List<Pair<Int, Stop>>>()
     private lateinit var mapView: MapView
     private var myLocationOverlay: MyLocationNewOverlay? = null
     // Markers and the route line, redrawn whenever the route changes.
@@ -329,22 +333,25 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         if (text.isEmpty()) return
         hideKeyboard()
         // Several addresses pasted into the box: let the user review them.
-        val several = AddressExtractor.extract(text)
-        if (several.size >= 2) {
+        val found = AddressExtractor.extractWithNames(text)
+        if (found.size >= 2) {
             input.setText("")
-            reviewAndAdd(several)
+            reviewAndAdd(found)
             return
         }
         if (!geocoding.isAvailable && Geocoding.parseLatLng(text) == null) {
             toast(getString(R.string.geocoder_missing))
             return
         }
+        // "Dollar General 651 Windham Rd ..." -> look up the address, keep the name.
+        val query = found.firstOrNull()?.address ?: text
+        val name = found.firstOrNull()?.name.orEmpty()
         runBusy {
-            val result = geocoding.search(text, biasFor(text))
+            val result = geocoding.search(query, biasFor(query))
             if (result == null) {
                 toast(getString(R.string.address_not_found, text))
             } else {
-                addStop(result.label, result.point)
+                addStop(result.label, result.point, name)
                 input.setText("")
             }
         }
@@ -369,13 +376,12 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         }
     }
 
-    private fun addStop(label: String, point: GeoPoint) {
+    private fun addStop(label: String, point: GeoPoint, name: String = "") {
         if (stops.size >= MAX_STOPS) {
             toast(getString(R.string.too_many_stops, MAX_STOPS))
             return
         }
-        val id = (stops.maxOfOrNull { it.id } ?: 0L) + 1
-        stops.add(Stop(id, label, point.lat, point.lng))
+        stops.add(Stop(nextStopId(), label, point.lat, point.lng, name = name))
         adapter.notifyItemInserted(stops.size - 1)
         refresh(fitMap = true)
     }
@@ -412,7 +418,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 reviewAndAdd(found)
                 return@runBusy
             }
-            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { AddressExtractor.Found(it) }
             AlertDialog.Builder(this@MainActivity)
                 .setTitle(R.string.none_found_title)
                 .setMessage(R.string.none_found_message)
@@ -423,7 +429,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     }
 
     /** Shows the addresses found, all ticked, so the user can drop any before adding. */
-    private fun reviewAndAdd(candidates: List<String>) {
+    private fun reviewAndAdd(candidates: List<AddressExtractor.Found>) {
         if (candidates.isEmpty()) return
         val room = MAX_STOPS - stops.size
         val items = candidates.take(maxOf(room, 0))
@@ -434,7 +440,10 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         val checked = BooleanArray(items.size) { true }
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.found_title, items.size))
-            .setMultiChoiceItems(items.toTypedArray(), checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setMultiChoiceItems(
+                items.map { if (it.name.isBlank()) it.address else "${it.name} – ${it.address}" }.toTypedArray(),
+                checked,
+            ) { _, which, isChecked -> checked[which] = isChecked }
             .setPositiveButton(R.string.add_selected) { _, _ ->
                 addMany(items.filterIndexed { i, _ -> checked[i] })
             }
@@ -442,20 +451,20 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
             .show()
     }
 
-    private fun addMany(addresses: List<String>) {
+    private fun addMany(addresses: List<AddressExtractor.Found>) {
         if (addresses.isEmpty()) return
         runBusy {
             val failed = mutableListOf<String>()
             val placed = mutableListOf<GeoPoint>()
             // Addresses with a town go first, so ones without can be found near them.
-            val (withTown, withoutTown) = addresses.partition { AddressExtractor.hasLocality(it) }
-            (withTown + withoutTown).forEachIndexed { i, address ->
+            val (withTown, withoutTown) = addresses.partition { AddressExtractor.hasLocality(it.address) }
+            (withTown + withoutTown).forEachIndexed { i, found ->
                 summary.text = getString(R.string.finding_progress, i + 1, addresses.size)
-                val result = geocoding.search(address, biasFor(address, placed))
+                val result = geocoding.search(found.address, biasFor(found.address, placed))
                 if (result == null) {
-                    failed.add(address)
+                    failed.add(if (found.name.isBlank()) found.address else "${found.name} – ${found.address}")
                 } else {
-                    addStop(result.label, result.point)
+                    addStop(result.label, result.point, found.name)
                     placed.add(result.point)
                 }
             }
@@ -711,21 +720,55 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
         val options = arrayOf(
             getString(R.string.navigate_here),
             getString(R.string.show_on_map),
+            getString(R.string.edit_name),
             pin,
             getString(toggle),
             getString(R.string.delete),
         )
         AlertDialog.Builder(this)
-            .setTitle("${position + 1}. ${stop.label}")
+            .setTitle("${position + 1}. ${stop.title}")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> navigateTo(stop)
                     1 -> showOnMap(stop)
-                    2 -> togglePin(position)
-                    3 -> onDoneChanged(position, !stop.done)
-                    4 -> onDeleteClicked(position)
+                    2 -> editName(position)
+                    3 -> togglePin(position)
+                    4 -> onDoneChanged(position, !stop.done)
+                    5 -> onDeleteClicked(position)
                 }
             }
+            .show()
+    }
+
+    /** Lets the user give a stop a name, such as the shop it's for. */
+    private fun editName(position: Int) {
+        val stop = stops.getOrNull(position) ?: return
+        val density = resources.displayMetrics.density
+        val field = EditText(this).apply {
+            hint = getString(R.string.name_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            isSingleLine = true
+            setText(stop.name)
+            setSelection(text.length)
+        }
+        val container = FrameLayout(this).apply {
+            val side = (20 * density).toInt()
+            setPadding(side, (8 * density).toInt(), side, 0)
+            addView(field)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.name_title)
+            .setMessage(stop.label)
+            .setView(container)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val index = stops.indexOfFirst { it.id == stop.id }
+                if (index >= 0) {
+                    stops[index] = stops[index].copy(name = field.text.toString().trim())
+                    adapter.notifyItemChanged(index)
+                    refresh()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -766,11 +809,42 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
 
     override fun onDeleteClicked(position: Int) {
         if (position !in stops.indices) return
-        stops.removeAt(position)
+        val removed = stops.removeAt(position)
         adapter.notifyItemRemoved(position)
         adapter.notifyItemRangeChanged(position, stops.size - position)
         refresh()
+        rememberDeleted(listOf(position to removed), getString(R.string.stop_deleted, removed.title))
     }
+
+    // ---------- Undo deleted stops ----------
+
+    /** Keeps deleted stops so Undo can put them back, and offers Undo right away. */
+    private fun rememberDeleted(entries: List<Pair<Int, Stop>>, message: String) {
+        if (entries.isEmpty()) return
+        deletedHistory.addLast(entries)
+        while (deletedHistory.size > MAX_UNDO) deletedHistory.removeFirst()
+        invalidateOptionsMenu()
+        Snackbar.make(findViewById(android.R.id.content), message, Snackbar.LENGTH_LONG)
+            .setAnchorView(R.id.btn_navigate)
+            .setAction(R.string.undo) { undoDelete() }
+            .show()
+    }
+
+    /** Puts the most recently deleted stop(s) back where they were. */
+    private fun undoDelete() {
+        val entries = deletedHistory.removeLastOrNull() ?: return
+        for ((index, stop) in entries.sortedBy { it.first }) {
+            // A stop added since the delete may have taken this id.
+            val restored = if (stops.any { it.id == stop.id }) stop.copy(id = nextStopId()) else stop
+            stops.add(index.coerceIn(0, stops.size), restored)
+        }
+        adapter.notifyDataSetChanged()
+        refresh(fitMap = true)
+        invalidateOptionsMenu()
+        toast(getString(R.string.stops_restored))
+    }
+
+    private fun nextStopId(): Long = (stops.maxOfOrNull { it.id } ?: 0L) + 1
 
     override fun onStartDrag(holder: RecyclerView.ViewHolder) = touchHelper.startDrag(holder)
 
@@ -782,6 +856,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        menu.findItem(R.id.action_undo)?.isVisible = deletedHistory.isNotEmpty()
         // The active full-screen button turns into "back to map and list".
         menu.findItem(R.id.action_map_view)?.apply {
             val active = viewMode == ViewMode.MAP
@@ -799,6 +874,7 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     @SuppressLint("NotifyDataSetChanged")
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.action_undo -> undoDelete()
             R.id.action_map_view -> toggleViewMode(ViewMode.MAP)
             R.id.action_list_view -> toggleViewMode(ViewMode.LIST)
             R.id.action_export -> showExportDialog()
@@ -815,16 +891,20 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 refresh()
             }
             R.id.action_clear_done -> {
+                val removed = stops.withIndex().filter { it.value.done }.map { it.index to it.value }
                 stops.removeAll { it.done }
                 adapter.notifyDataSetChanged()
                 refresh(fitMap = true)
+                rememberDeleted(removed, getString(R.string.stops_deleted, removed.size))
             }
             R.id.action_clear_all -> AlertDialog.Builder(this)
                 .setMessage(R.string.confirm_clear)
                 .setPositiveButton(R.string.clear) { _, _ ->
+                    val removed = stops.withIndex().map { it.index to it.value }
                     stops.clear()
                     adapter.notifyDataSetChanged()
                     refresh()
+                    rememberDeleted(removed, getString(R.string.stops_deleted, removed.size))
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
@@ -866,7 +946,8 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     private fun exportFileName(): String =
         "TidyRoutes-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".csv"
 
-    private fun exportRows() = stops.mapIndexed { i, stop -> RouteExport.Row(i + 1, stop.label, stop.point, stop.done) }
+    private fun exportRows() =
+        stops.mapIndexed { i, stop -> RouteExport.Row(i + 1, stop.label, stop.point, stop.done, stop.name) }
 
     /** Home is listed as the start and end when the route uses it. */
     private fun exportHome(): RouteExport.Place? =
@@ -1081,8 +1162,12 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
                 stop.pinned -> ContextCompat.getColor(this, R.color.pinned_marker)
                 else -> ContextCompat.getColor(this, R.color.marker)
             }
-            val title = "${i + 1}. ${stop.label}" + if (stop.pinned) " (" + getString(R.string.pinned) + ")" else ""
-            routeOverlays.add(marker(stop.point, (i + 1).toString(), color, title))
+            val title = "${i + 1}. ${stop.title}" + if (stop.pinned) " (" + getString(R.string.pinned) + ")" else ""
+            routeOverlays.add(
+                marker(stop.point, (i + 1).toString(), color, title).apply {
+                    if (stop.name.isNotBlank()) snippet = stop.label
+                },
+            )
         }
         mapView.overlays.addAll(routeOverlays)
         mapView.invalidate()
@@ -1175,5 +1260,6 @@ class MainActivity : AppCompatActivity(), StopAdapter.Listener {
     private companion object {
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
         const val MAX_STOPS = 300
+        const val MAX_UNDO = 20
     }
 }

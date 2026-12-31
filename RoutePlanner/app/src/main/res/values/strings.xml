@@ -25,6 +25,14 @@
     <string name="navigate_here">Navigate to this stop</string>
     <string name="show_on_map">Show on map</string>
     <string name="pinned">pinned</string>
+    <string name="edit_name">Edit name</string>
+    <string name="name_title">Stop name</string>
+    <string name="name_hint">Shop or place name, e.g. Dollar General</string>
+    <string name="undo">Undo</string>
+    <string name="undo_delete">Undo delete</string>
+    <string name="stop_deleted">Deleted %1$s</string>
+    <string name="stops_deleted">Deleted %1$d stops</string>
+    <string name="stops_restored">Stop restored</string>
     <string name="pin_stop">Pin as stop #%1$d (Optimize won\'t move it)</string>
     <string name="unpin_stop">Unpin (let Optimize move it)</string>
     <string name="pinned_toast">Stop #%1$d pinned. Optimize will keep it there.</string>

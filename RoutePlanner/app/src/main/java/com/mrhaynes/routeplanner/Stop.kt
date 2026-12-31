@@ -12,8 +12,13 @@ data class Stop(
     val done: Boolean = false,
     /** Pinned stops keep their place in the list when the route is optimized. */
     val pinned: Boolean = false,
+    /** Shop or place name, e.g. "Dollar General". Empty if unknown. */
+    val name: String = "",
 ) {
     val point get() = GeoPoint(lat, lng)
+
+    /** The name if there is one, otherwise the address. */
+    val title: String get() = name.ifBlank { label }
 }
 
 /** The address the route starts and finishes at. */
@@ -38,6 +43,7 @@ class StopStore(context: Context) {
                     lng = o.getDouble("lng"),
                     done = o.optBoolean("done", false),
                     pinned = o.optBoolean("pinned", false),
+                    name = o.optString("name", ""),
                 )
             }
         } catch (e: Exception) {
@@ -55,7 +61,8 @@ class StopStore(context: Context) {
                     .put("lat", it.lat)
                     .put("lng", it.lng)
                     .put("done", it.done)
-                    .put("pinned", it.pinned),
+                    .put("pinned", it.pinned)
+                    .put("name", it.name),
             )
         }
         prefs.edit().putString(KEY_STOPS, array.toString()).apply()

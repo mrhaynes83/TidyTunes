@@ -16,15 +16,15 @@ import kotlinx.coroutines.withContext
  */
 object AddressFinder {
 
-    suspend fun find(context: Context, text: String): List<String> = withContext(Dispatchers.Default) {
-        val found = AddressExtractor.extract(text).toMutableList()
+    suspend fun find(context: Context, text: String): List<AddressExtractor.Found> = withContext(Dispatchers.Default) {
+        val found = AddressExtractor.extractWithNames(text).toMutableList()
         if (Build.VERSION.SDK_INT >= 28) {
-            val keys = found.map { AddressExtractor.key(it) }.toMutableList()
+            val keys = found.map { AddressExtractor.key(it.address) }.toMutableList()
             for (extra in classifierAddresses(context, text)) {
                 val key = AddressExtractor.key(extra)
                 val known = keys.any { it.contains(key) || key.contains(it) }
                 if (!known && key.length >= 8 && extra.any { it.isDigit() }) {
-                    found.add(extra)
+                    found.add(AddressExtractor.Found(extra))
                     keys.add(key)
                 }
             }
